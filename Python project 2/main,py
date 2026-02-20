@@ -1,0 +1,727 @@
+# Mini Amazon System with SQLite Database
+
+import sqlite3
+import os
+from datetime import datetime
+
+# Global variables
+current_user = None
+DB_NAME = "ecommerce.db"
+
+# ========== DATABASE FUNCTIONS ==========
+
+def setup_database():
+    """Create all tables if they don't exist"""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    
+    # Create users table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    
+    # Create products table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS products (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            price REAL NOT NULL,
+            stock INTEGER NOT NULL
+        )
+    ''')
+    
+    # Create cart table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS cart (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            product_id TEXT NOT NULL,
+            product_name TEXT NOT NULL,
+            price REAL NOT NULL,
+            quantity INTEGER NOT NULL,
+            FOREIGN KEY (username) REFERENCES users(username),
+            FOREIGN KEY (product_id) REFERENCES products(id)
+        )
+    ''')
+    
+    # Create orders table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS orders (
+            order_id TEXT PRIMARY KEY,
+            username TEXT NOT NULL,
+            total REAL NOT NULL,
+            order_date TIMESTAMP NOT NULL,
+            FOREIGN KEY (username) REFERENCES users(username)
+        )
+    ''')
+    
+    # Create order_items table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS order_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL,
+            product_id TEXT NOT NULL,
+            product_name TEXT NOT NULL,
+            price REAL NOT NULL,
+            quantity INTEGER NOT NULL,
+            subtotal REAL NOT NULL,
+            FOREIGN KEY (order_id) REFERENCES orders(order_id),
+            FOREIGN KEY (product_id) REFERENCES products(id)
+        )
+    ''')
+    
+    conn.commit()
+    conn.close()
+    
+    # Add sample products if table is empty
+    add_sample_products()
+
+def add_sample_products():
+    """Add sample products to database"""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    
+    # Check if products exist
+    cursor.execute("SELECT COUNT(*) FROM products")
+    count = cursor.fetchone()[0]
+    
+    if count == 0:
+        sample_products = [
+            ("P001", "USB Cable", 9.99, 50),
+            ("P002", "Wireless Mouse", 19.99, 30),
+            ("P003", "Keyboard", 29.99, 20),
+            ("P004", "Headphones", 49.99, 15),
+            ("P005", "Laptop Stand", 39.99, 10),
+            ("P006", "HDMI Cable", 12.99, 25),
+            ("P007", "Power Bank", 29.99, 12),
+            ("P008", "SD Card 32GB", 15.99, 40),
+            ("P009", "Webcam", 45.99, 8),
+            ("P010", "Cooling Pad", 25.99, 15)
+        ]
+        
+        cursor.executemany("INSERT INTO products VALUES (?,?,?,?)", sample_products)
+        conn.commit()
+        print("✓ Sample products added to database!")
+    
+    conn.close()
+
+def execute_query(query, params=(), fetch_one=False, fetch_all=False, commit=False):
+    """Helper function to execute SQL queries"""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute(query, params)
+        
+        if commit:
+            conn.commit()
+            result = cursor.lastrowid
+        elif fetch_one:
+            result = cursor.fetchone()
+        elif fetch_all:
+            result = cursor.fetchall()
+        else:
+            result = None
+            
+        return result
+    except sqlite3.Error as e:
+        print(f"Database error: {e}")
+        return None
+    finally:
+        conn.close()
+
+# ========== USER FUNCTIONS ==========
+
+def register():
+    """Register a new user"""
+    print("\n" + "="*50)
+    print("           REGISTER NEW ACCOUNT")
+    print("="*50)
+    
+    # Get username
+    while True:
+        username = input("Enter username: ").strip()
+        if not username:
+            print("❌ Username cannot be empty!")
+            continue
+        
+        # Check if username exists
+        result = execute_query(
+            "SELECT username FROM users WHERE username = ?", 
+            (username,), 
+            fetch_one=True
+        )
+        
+        if result:
+            print("❌ Username already taken! Try another.")
+        else:
+            break
+    
+    # Get password
+    while True:
+        password = input("Enter password (min 6 characters): ").strip()
+        if len(password) >= 6:
+            break
+        else:
+            print("❌ Password too short! Must be at least 6 characters.")
+    
+    # Insert user into database
+    execute_query(
+        "INSERT INTO users (username, password, created_at) VALUES (?, ?, ?)",
+        (username, password, datetime.now()),
+        commit=True
+    )
+    
+    print(f"\n✅ User '{username}' registered successfully!")
+    input("\nPress Enter to continue...")
+
+def login():
+    """Login existing user"""
+    global current_user
+    
+    print("\n" + "="*50)
+    print("               LOGIN")
+    print("="*50)
+    
+    username = input("Username: ").strip()
+    password = input("Password: ").strip()
+    
+    # Check credentials in database
+    result = execute_query(
+        "SELECT username FROM users WHERE username = ? AND password = ?",
+        (username, password),
+        fetch_one=True
+    )
+    
+    if result:
+        current_user = username
+        print(f"\n✅ Welcome back, {username}!")
+        input("\nPress Enter to continue...")
+        return True
+    else:
+        print("\n❌ Invalid username or password!")
+        input("\nPress Enter to continue...")
+        return False
+
+def logout():
+    """Logout current user"""
+    global current_user
+    if current_user:
+        print(f"\n👋 Goodbye, {current_user}!")
+        current_user = None
+        input("\nPress Enter to continue...")
+
+# ========== PRODUCT FUNCTIONS ==========
+
+def show_all_products():
+    """Display all products from database"""
+    print("\n" + "="*60)
+    print("               ALL PRODUCTS")
+    print("="*60)
+    
+    products = execute_query(
+        "SELECT id, name, price, stock FROM products ORDER BY id",
+        fetch_all=True
+    )
+    
+    if not products:
+        print("No products available.")
+        return
+    
+    print(f"{'ID':<8} {'Name':<25} {'Price':<12} {'Stock':<10}")
+    print("-"*60)
+    
+    for p in products:
+        print(f"{p[0]:<8} {p[1]:<25} ${p[2]:<11.2f} {p[3]:<10}")
+    
+    print("-"*60)
+
+def search_products():
+    """Search products by name"""
+    print("\n" + "="*60)
+    print("               SEARCH PRODUCTS")
+    print("="*60)
+    
+    keyword = input("Enter search term: ").strip()
+    
+    products = execute_query(
+        "SELECT id, name, price, stock FROM products WHERE LOWER(name) LIKE ? ORDER BY name",
+        (f'%{keyword.lower()}%',),
+        fetch_all=True
+    )
+    
+    if products:
+        print(f"\n✅ Found {len(products)} product(s):")
+        print("-"*60)
+        print(f"{'ID':<8} {'Name':<25} {'Price':<12} {'Stock':<10}")
+        print("-"*60)
+        for p in products:
+            print(f"{p[0]:<8} {p[1]:<25} ${p[2]:<11.2f} {p[3]:<10}")
+    else:
+        print(f"\n❌ No products found matching '{keyword}'")
+    
+    print("-"*60)
+
+def view_product_details():
+    """View details of a specific product"""
+    print("\n" + "="*60)
+    print("               PRODUCT DETAILS")
+    print("="*60)
+    
+    product_id = input("Enter product ID: ").strip().upper()
+    
+    product = execute_query(
+        "SELECT id, name, price, stock FROM products WHERE id = ?",
+        (product_id,),
+        fetch_one=True
+    )
+    
+    if product:
+        print(f"\n📦 Product Details:")
+        print(f"   ID: {product[0]}")
+        print(f"   Name: {product[1]}")
+        print(f"   Price: ${product[2]:.2f}")
+        print(f"   Stock Available: {product[3]}")
+    else:
+        print(f"\n❌ Product with ID '{product_id}' not found!")
+
+# ========== CART FUNCTIONS ==========
+
+def view_cart():
+    """View current user's cart"""
+    print("\n" + "="*60)
+    print(f"               {current_user}'S CART")
+    print("="*60)
+    
+    cart_items = execute_query(
+        """SELECT product_id, product_name, price, quantity 
+           FROM cart WHERE username = ?""",
+        (current_user,),
+        fetch_all=True
+    )
+    
+    if not cart_items:
+        print("🛒 Your cart is empty!")
+        return 0
+    
+    total = 0
+    print(f"{'Item':<25} {'Price':<10} {'Qty':<8} {'Subtotal':<10}")
+    print("-"*60)
+    
+    for item in cart_items:
+        subtotal = item[2] * item[3]
+        total += subtotal
+        print(f"{item[1]:<25} ${item[2]:<9.2f} {item[3]:<8} ${subtotal:<9.2f}")
+    
+    print("-"*60)
+    print(f"{'TOTAL':<44} ${total:<9.2f}")
+    print("-"*60)
+    
+    return total
+
+def add_to_cart():
+    """Add item to cart"""
+    print("\n" + "="*60)
+    print("               ADD TO CART")
+    print("="*60)
+    
+    # Show available products
+    show_all_products()
+    
+    # Get product ID
+    product_id = input("\nEnter product ID to add: ").strip().upper()
+    
+    # Check if product exists and get details
+    product = execute_query(
+        "SELECT id, name, price, stock FROM products WHERE id = ?",
+        (product_id,),
+        fetch_one=True
+    )
+    
+    if not product:
+        print(f"\n❌ Product with ID '{product_id}' not found!")
+        return
+    
+    # Check current quantity in cart
+    cart_qty = execute_query(
+        "SELECT SUM(quantity) FROM cart WHERE username = ? AND product_id = ?",
+        (current_user, product_id),
+        fetch_one=True
+    )
+    current_cart_qty = cart_qty[0] if cart_qty[0] else 0
+    
+    # Get quantity
+    try:
+        available_stock = product[3] - current_cart_qty
+        print(f"\n📦 Product: {product[1]}")
+        print(f"💰 Price: ${product[2]:.2f}")
+        print(f"📊 Available stock: {available_stock}")
+        
+        qty = int(input(f"Enter quantity (max {available_stock}): ").strip())
+        
+        if qty <= 0:
+            print("❌ Quantity must be greater than 0!")
+            return
+        
+        if qty > available_stock:
+            print(f"❌ Only {available_stock} items available!")
+            return
+        
+        # Check if product already in cart
+        existing = execute_query(
+            "SELECT id, quantity FROM cart WHERE username = ? AND product_id = ?",
+            (current_user, product_id),
+            fetch_one=True
+        )
+        
+        if existing:
+            # Update quantity
+            new_qty = existing[1] + qty
+            execute_query(
+                "UPDATE cart SET quantity = ? WHERE id = ?",
+                (new_qty, existing[0]),
+                commit=True
+            )
+        else:
+            # Add new item
+            execute_query(
+                """INSERT INTO cart (username, product_id, product_name, price, quantity) 
+                   VALUES (?, ?, ?, ?, ?)""",
+                (current_user, product_id, product[1], product[2], qty),
+                commit=True
+            )
+        
+        print(f"\n✅ Added {qty} x {product[1]} to cart!")
+        
+    except ValueError:
+        print("❌ Please enter a valid number!")
+
+def remove_from_cart():
+    """Remove item from cart"""
+    print("\n" + "="*60)
+    print("               REMOVE FROM CART")
+    print("="*60)
+    
+    # Show current cart
+    cart_items = execute_query(
+        """SELECT id, product_name, quantity, price 
+           FROM cart WHERE username = ?""",
+        (current_user,),
+        fetch_all=True
+    )
+    
+    if not cart_items:
+        print("🛒 Your cart is empty!")
+        return
+    
+    print("\nYour Cart Items:")
+    for i, item in enumerate(cart_items, 1):
+        print(f"{i}. {item[1]} - Quantity: {item[2]} - ${item[3]:.2f} each")
+    
+    try:
+        choice = int(input("\nEnter item number to remove (0 to cancel): ").strip())
+        
+        if choice == 0:
+            return
+        
+        if 1 <= choice <= len(cart_items):
+            selected = cart_items[choice-1]
+            
+            print(f"\nSelected: {selected[1]}")
+            print("1. Remove completely")
+            print("2. Reduce quantity")
+            option = input("Choose option: ").strip()
+            
+            if option == "1":
+                execute_query(
+                    "DELETE FROM cart WHERE id = ?",
+                    (selected[0],),
+                    commit=True
+                )
+                print(f"✅ {selected[1]} removed from cart!")
+                
+            elif option == "2":
+                try:
+                    reduce_by = int(input("How many to remove? ").strip())
+                    
+                    if reduce_by >= selected[2]:
+                        execute_query(
+                            "DELETE FROM cart WHERE id = ?",
+                            (selected[0],),
+                            commit=True
+                        )
+                        print(f"✅ {selected[1]} removed completely!")
+                    else:
+                        new_qty = selected[2] - reduce_by
+                        execute_query(
+                            "UPDATE cart SET quantity = ? WHERE id = ?",
+                            (new_qty, selected[0]),
+                            commit=True
+                        )
+                        print(f"✅ Quantity reduced to {new_qty}")
+                except ValueError:
+                    print("❌ Invalid number!")
+            else:
+                print("❌ Invalid option!")
+        else:
+            print("❌ Invalid item number!")
+            
+    except ValueError:
+        print("❌ Please enter a valid number!")
+
+def clear_cart():
+    """Clear all items from user's cart"""
+    execute_query(
+        "DELETE FROM cart WHERE username = ?",
+        (current_user,),
+        commit=True
+    )
+
+# ========== ORDER FUNCTIONS ==========
+
+def checkout():
+    """Process checkout"""
+    print("\n" + "="*60)
+    print("               CHECKOUT")
+    print("="*60)
+    
+    # Get cart items
+    cart_items = execute_query(
+        """SELECT product_id, product_name, price, quantity 
+           FROM cart WHERE username = ?""",
+        (current_user,),
+        fetch_all=True
+    )
+    
+    if not cart_items:
+        print("🛒 Your cart is empty!")
+        return
+    
+    # Show cart summary
+    total = view_cart()
+    
+    # Confirm checkout
+    confirm = input("\nProceed with checkout? (y/n): ").strip().lower()
+    if confirm != 'y':
+        print("❌ Checkout cancelled!")
+        return
+    
+    # Verify stock availability
+    stock_ok = True
+    for item in cart_items:
+        product = execute_query(
+            "SELECT stock FROM products WHERE id = ?",
+            (item[0],),
+            fetch_one=True
+        )
+        
+        if product[0] < item[3]:
+            print(f"❌ Sorry! {item[1]} only has {product[0]} left in stock.")
+            stock_ok = False
+    
+    if not stock_ok:
+        print("\nPlease update your cart and try again.")
+        return
+    
+    # Generate order ID
+    order_count = execute_query(
+        "SELECT COUNT(*) FROM orders",
+        fetch_one=True
+    )
+    order_id = f"ORD{order_count[0] + 1:04d}"
+    
+    # Insert order
+    now = datetime.now()
+    execute_query(
+        "INSERT INTO orders (order_id, username, total, order_date) VALUES (?, ?, ?, ?)",
+        (order_id, current_user, total, now),
+        commit=True
+    )
+    
+    # Insert order items and update stock
+    for item in cart_items:
+        subtotal = item[2] * item[3]
+        
+        # Add to order_items
+        execute_query(
+            """INSERT INTO order_items 
+               (order_id, product_id, product_name, price, quantity, subtotal) 
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (order_id, item[0], item[1], item[2], item[3], subtotal),
+            commit=True
+        )
+        
+        # Update product stock
+        execute_query(
+            "UPDATE products SET stock = stock - ? WHERE id = ?",
+            (item[3], item[0]),
+            commit=True
+        )
+    
+    # Clear cart
+    clear_cart()
+    
+    # Show receipt
+    print("\n" + "="*60)
+    print("                 ORDER RECEIPT")
+    print("="*60)
+    print(f"Order ID: {order_id}")
+    print(f"Customer: {current_user}")
+    print(f"Date: {now.strftime('%Y-%m-%d %H:%M:%S')}")
+    print("-"*60)
+    print(f"{'Item':<25} {'Price':<10} {'Qty':<8} {'Subtotal':<10}")
+    print("-"*60)
+    
+    for item in cart_items:
+        subtotal = item[2] * item[3]
+        print(f"{item[1]:<25} ${item[2]:<9.2f} {item[3]:<8} ${subtotal:<9.2f}")
+    
+    print("-"*60)
+    print(f"{'TOTAL':<44} ${total:<9.2f}")
+    print("="*60)
+    
+    print("\n✅ Order placed successfully!")
+    input("\nPress Enter to continue...")
+
+def view_order_history():
+    """View order history"""
+    print("\n" + "="*60)
+    print("               ORDER HISTORY")
+    print("="*60)
+    
+    orders = execute_query(
+        "SELECT order_id, total, order_date FROM orders WHERE username = ? ORDER BY order_date DESC",
+        (current_user,),
+        fetch_all=True
+    )
+    
+    if not orders:
+        print("📭 No orders found!")
+        return
+    
+    for order in orders:
+        print(f"\n📦 Order ID: {order[0]}")
+        print(f"   Date: {order[2]}")
+        print(f"   Total: ${order[1]:.2f}")
+        
+        # Get items for this order
+        items = execute_query(
+            "SELECT product_name, quantity, subtotal FROM order_items WHERE order_id = ?",
+            (order[0],),
+            fetch_all=True
+        )
+        
+        print("   Items:")
+        for item in items:
+            print(f"      • {item[0]} x{item[1]} = ${item[2]:.2f}")
+        print("   " + "-"*30)
+
+# ========== MENU FUNCTIONS ==========
+
+def welcome_menu():
+    """Display welcome menu"""
+    while True:
+        clear_screen()
+        print("="*60)
+        print("           WELCOME TO MINI AMAZON")
+        print("           (with SQLite Database)")
+        print("="*60)
+        print("1. 📝 Register")
+        print("2. 🔑 Login")
+        print("3. 🚪 Exit")
+        print("="*60)
+        
+        choice = input("Enter your choice (1-3): ").strip()
+        
+        if choice == "1":
+            register()
+        elif choice == "2":
+            if login():
+                store_menu()
+        elif choice == "3":
+            print("\n👋 Thank you for visiting! Goodbye!")
+            break
+        else:
+            print("\n❌ Invalid choice! Please enter 1, 2, or 3.")
+            input("\nPress Enter to continue...")
+
+def store_menu():
+    """Display store menu for logged in users"""
+    while current_user:
+        clear_screen()
+        print("="*60)
+        print(f"           STORE MENU - Welcome {current_user}")
+        print("="*60)
+        print("1. 📋 Browse all products")
+        print("2. 🔍 Search products")
+        print("3. ℹ️  View product details")
+        print("4. 🛒 View cart")
+        print("5. ➕ Add to cart")
+        print("6. ➖ Remove from cart")
+        print("7. 💳 Checkout")
+        print("8. 📜 Order history")
+        print("9. 🚪 Logout")
+        print("="*60)
+        
+        choice = input("Enter your choice (1-9): ").strip()
+        
+        if choice == "1":
+            show_all_products()
+            input("\nPress Enter to continue...")
+        elif choice == "2":
+            search_products()
+            input("\nPress Enter to continue...")
+        elif choice == "3":
+            view_product_details()
+            input("\nPress Enter to continue...")
+        elif choice == "4":
+            view_cart()
+            input("\nPress Enter to continue...")
+        elif choice == "5":
+            add_to_cart()
+            input("\nPress Enter to continue...")
+        elif choice == "6":
+            remove_from_cart()
+            input("\nPress Enter to continue...")
+        elif choice == "7":
+            checkout()
+        elif choice == "8":
+            view_order_history()
+            input("\nPress Enter to continue...")
+        elif choice == "9":
+            logout()
+            break
+        else:
+            print("\n❌ Invalid choice! Please enter 1-9.")
+            input("\nPress Enter to continue...")
+
+def clear_screen():
+    """Clear the console screen"""
+    os.system('cls' if os.name == 'nt' else 'clear')
+
+# ========== MAIN PROGRAM ==========
+
+def main():
+    """Main program function"""
+    print("\n" + "="*60)
+    print("     MINI AMAZON SYSTEM - Initializing...")
+    print("="*60)
+    
+    # Setup database
+    setup_database()
+    
+    print("✅ Database setup complete!")
+    print("="*60)
+    input("\nPress Enter to start the application...")
+    
+    # Start the program
+    welcome_menu()
+
+# Run the program
+if __name__ == "__main__":
+    main()
